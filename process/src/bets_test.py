@@ -22,8 +22,14 @@ from sklearn.model_selection import ParameterGrid
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
-from sklearn.metrics import roc_auc_score, average_precision_score, brier_score_loss
+from sklearn.metrics import roc_auc_score
 import numpy as np
+
+from sklearn.decomposition import PCA
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
+from sklearn.model_selection import cross_val_score
+from sklearn.linear_model import Ridge
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,8 +61,12 @@ def getargs():
                         default="~/bets_pru/data_orgn/Prueba_Modelamiento/datos/abuso_bonos.csv")
     parser.add_argument("--input_usuarios",
                         default="~/bets_pru/data_orgn/Prueba_Modelamiento/datos/usuarios.csv")
+    parser.add_argument("--input_embeddings",
+                        default="~/bets_pru/data_orgn/Prueba_Modelamiento/datos/embeddings.csv")
     parser.add_argument("--output_result_1",
                         default="~/bets_pru/process/output/results_1.xlsx")
+    parser.add_argument("--output_result_2",
+                        default="~/bets_pru/process/output/results_2.xlsx")
     args, _ = parser.parse_known_args()
     return args
 args = getargs()
@@ -68,6 +78,8 @@ bonos = pl.read_csv(args.input_bonos)
 usrs = pl.read_csv(args.input_usuarios)
 
 hnl_2_usd = yf.download("HNL=X", start="2026-01-20", end="2026-10-01", progress=False)
+
+embddngs = pl.read_csv(args.input_embeddings)
 
 logging.info("clean data")
 hnl_2_usd = (
@@ -286,8 +298,8 @@ tabla_variables = (
     .with_columns(
         pl.col("peso").abs().round(3).alias("importancia"),
         pl.when(pl.col("peso") > 0)
-        .then(pl.lit("Aumenta riesgo"))
-        .otherwise(pl.lit("Reduce riesgo"))
+        .then(pl.lit("aumenta riesgo"))
+        .otherwise(pl.lit("reduce riesgo"))
         .alias("efecto"),
     )
     .select(["variable", "importancia", "efecto"])
@@ -363,23 +375,86 @@ tabla_comparacion_dinero = (
 print("saved money comparison")
 print(tabla_comparacion_dinero)
 
+logging.info("verify order")
+assert usrs["usuario_id"].equals(embddngs["usuario_id"]), "users records and embeddings are different"
+
+emb_cols = [f"e{i:02d}" for i in range(64)]
+
+e_npy = embddngs.select(emb_cols).to_numpy()
+
+normas = np.linalg.norm(e_npy, axis=1)
+
+pca = PCA(n_components=10, random_state=5)
+
+e_pca = pca.fit_transform(e_npy)
+
+print("explained variance PC1 to PC5:", np.round(pca.explained_variance_ratio_[:5], 4))
+
+tabla_clusters = []
+for k in [2, 3, 4, 6]:
+    grupos = KMeans(n_clusters=k, n_init=10, random_state=5).fit_predict(e_npy)
+    tabla_clusters.append({
+        "num_grupos_k": k,
+        "silhouette": round(float(silhouette_score(e_npy, grupos)), 4),
+    })
+
+tabla_clusters = pl.DataFrame(tabla_clusters)
+print("k-means clusters")
+print(tabla_clusters)
+
+resultados_info = []
+
+for col in ["marca", "pais", "dispositivo"]:
+    y_cat = usrs[col].to_numpy()
+    clf_probe = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+    auc = cross_val_score(clf_probe, e_npy, y_cat, cv=5, scoring="roc_auc_ovr").mean()
+    resultados_info.append({
+        "variable": col,
+        "metrica": "AUC",
+        "valor": round(float(auc), 4),
+    })
+
+
+numeric_cols = [
+    "antiguedad_dias",
+    "sesiones_semana",
+    "eventos_por_sesion",
+    "ticket_promedio_usd",
+    "pct_casino",
+    "pct_deportes_prepartido",
+    "pct_deportes_en_vivo",
+    "hora_pico",
+]
+
+for col in numeric_cols:
+    y_num = usrs[col].to_numpy()
+    reg_probe = make_pipeline(StandardScaler(), Ridge(alpha=1.0))
+    r2 = cross_val_score(reg_probe, e_npy, y_num, cv=5, scoring="r2").mean()
+    resultados_info.append({
+        "variable": col,
+        "metrica": "R2",
+        "valor": round(float(r2), 4),
+    })
+
+tabla_info_embeddings = pl.DataFrame(resultados_info).sort("valor", descending=True)
+print("information captured by embeddings per user variable")
+print(tabla_info_embeddings)
+
 logging.info("export results")
 output_path = Path(args.output_result_1).expanduser()
 output_path.parent.mkdir(parents=True, exist_ok=True)
 
 with Workbook(output_path) as wb:
-    tabla_comparacion_dinero.write_excel(
-        workbook=wb,
-        worksheet="mejor_metodologia",
-    )
-    tabla_variables.write_excel(
-        workbook=wb,
-        worksheet="variables_clave",
-    )
-    tabla_mejor_modelo.write_excel(
-        workbook=wb,
-        worksheet="mejor_modelo",
-    )
+    tabla_comparacion_dinero.write_excel(workbook=wb, worksheet="mejor_metodologia",)
+    tabla_variables.write_excel(workbook=wb, worksheet="variables_clave",)
+    tabla_mejor_modelo.write_excel(workbook=wb, worksheet="mejor_modelo",)
+
+output_path_2 = Path(args.output_result_2).expanduser()
+
+output_path_2 = Path(args.output_result_2).expanduser()
+with Workbook(output_path_2) as wb:
+    tabla_info_embeddings.write_excel(workbook=wb, worksheet="info_embeddings", autofit=True)
+    tabla_clusters.write_excel(workbook=wb, worksheet="grupos_kmeans", autofit=True)
 
 logging.info("done bets_test.py")
 # done.
