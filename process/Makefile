@@ -12,12 +12,13 @@ PYTHON := $(HERE)/.venv/bin/python
 .PHONY: all clean
 
 all: \
-	output/results_1.xlsx
+	output/results_1.xlsx \
+	output/results_2.xlsx
 
 clean:
 	-rm output/*
 
-output/results_1.xlsx: \
+output/results_1.xlsx output/results_2.xlsx &: \
 		src/bets_test.py \
 		$(HERE)/data_orgn/Prueba_Modelamiento/datos/abuso_bonos.csv \
 		$(HERE)/data_orgn/Prueba_Modelamiento/datos/usuarios.csv \
