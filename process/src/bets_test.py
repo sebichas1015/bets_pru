@@ -368,8 +368,13 @@ tabla_comparacion_dinero = (
         (pl.col("ahorro_bruto_usd") - pl.col("costo_usd")).alias("ahorro_neto_usd"),
     )
     .with_columns(
-        pl.col(["revisados_mes", "abusadores_mes"]).round(1),
-        pl.col(["ahorro_bruto_usd", "costo_usd", "ahorro_neto_usd"]).round(2),
+        pl.col([
+            "revisados_mes",
+            "abusadores_mes",
+            "ahorro_bruto_usd",
+            "costo_usd",
+            "ahorro_neto_usd",
+        ]).round(1),
     )
 )
 print("saved money comparison")
